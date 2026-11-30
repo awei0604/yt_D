@@ -4,6 +4,7 @@
     isPlaylistOnly: false,
     playlistId: "",
     normalizedUrl: "",
+    lastCompletedDir: "",
     mode: "full",
     format: "mp4",
     duration: 0,
@@ -34,6 +35,9 @@
   const previewDuration = $("previewDuration");
   const previewTitle = $("previewTitle");
   const previewChannel = $("previewChannel");
+  const themeBtn = $("themeBtn");
+  const iconMoon = $("iconMoon");
+  const iconSun = $("iconSun");
 
   const playlistPanel = $("playlistPanel");
   const playlistTitle = $("playlistTitle");
@@ -61,6 +65,7 @@
   const formatCards = document.querySelectorAll(".format-card");
   const qualityWrap = $("qualityWrap");
   const qualitySelect = $("qualitySelect");
+  const thumbToggle = $("thumbToggle");
   const subToggle = $("subToggle");
   const subSummary = $("subSummary");
   const subPanel = $("subPanel");
@@ -315,9 +320,23 @@
 
   function getSubtitlePayload() {
     const langs = [...state.selectedSubLangs];
+    const list = getActiveSubtitleList();
+    const byCode = new Map(list.map((s) => [s.code, s]));
+    let hasManual = false;
+    let hasAuto = false;
+    langs.forEach((c) => {
+      const item = byCode.get(c);
+      if (item && item.auto) {
+        hasAuto = true;
+      } else {
+        hasManual = true;
+      }
+    });
     return {
       enabled: subToggle.checked && langs.length > 0,
       langs,
+      has_manual: hasManual,
+      has_auto: hasAuto,
     };
   }
 
@@ -632,6 +651,7 @@
         quality: qualitySelect.value,
         output_dir: outputDirInput.value.trim(),
         subtitles: getSubtitlePayload(),
+        thumbnail: thumbToggle.checked,
         status: "pending",
         statusText: "等待中",
       });
@@ -809,7 +829,7 @@
     }
   }
 
-  noticeOpenBtn.addEventListener("click", () => openFolder(outputDirInput.value));
+  noticeOpenBtn.addEventListener("click", () => openFolder(state.lastCompletedDir || outputDirInput.value));
 
   function setDownloadingUI(active) {
     state.downloading = active;
@@ -821,6 +841,7 @@
     startSlider.disabled = active;
     endSlider.disabled = active;
     qualitySelect.disabled = active;
+    thumbToggle.disabled = active;
     subToggle.disabled = active;
     subFilterInput.disabled = active;
     subClearBtn.disabled = active;
@@ -935,6 +956,9 @@
 
     let chosenFilename = filenameInput.value.trim();
     let overwrite = false;
+    const subPayload = getSubtitlePayload();
+    const wantThumb = thumbToggle.checked;
+    const isMultiFile = Boolean(subPayload.enabled || wantThumb);
 
     if (chosenFilename) {
       downloadBtn.disabled = true;
@@ -946,6 +970,7 @@
             output_dir: outputDirInput.value.trim(),
             filename: chosenFilename,
             format: state.format,
+            multi_file: isMultiFile,
           }),
         });
         if (chkResp.ok) {
@@ -979,7 +1004,8 @@
       output_dir: outputDirInput.value.trim(),
       filename: chosenFilename,
       overwrite,
-      subtitles: getSubtitlePayload(),
+      subtitles: subPayload,
+      thumbnail: wantThumb,
     };
 
     setDownloadingUI(true);
@@ -987,8 +1013,11 @@
     setDownloadingUI(false);
 
     if (result.status === "done") {
+      state.lastCompletedDir = result.output_dir || outputDirInput.value.trim();
       const nameHint = result.filename ? `「${result.filename}」` : "";
-      showNotice("ok", `下載完成！${nameHint} 已儲存至指定資料夾。`, true);
+      const folderHint = result.output_dir && result.output_dir !== outputDirInput.value.trim() ? "（已收納於同名資料夾）" : "";
+      const warnHint = result.warning ? `（註：${result.warning}）` : "";
+      showNotice("ok", `下載完成！${nameHint} 已儲存${folderHint}${warnHint}。`, true);
     } else if (result.status === "cancelled") {
       progressArea.classList.add("hidden");
       showNotice("err", "已取消下載。");
@@ -1014,6 +1043,7 @@
       quality: qualitySelect.value,
       output_dir: outputDirInput.value.trim(),
       subtitles: getSubtitlePayload(),
+      thumbnail: thumbToggle.checked,
       status: "pending",
       statusText: "等待中",
     });
@@ -1040,8 +1070,9 @@
       const meta = document.createElement("div");
       meta.className = "queue-item-meta";
       const subTag = item.subtitles?.enabled ? " · 含字幕" : "";
+      const thumbTag = item.thumbnail ? " · 含封面" : "";
       const segTag = item.mode === "segment" ? ` · ${item.start}~${item.end}` : "";
-      meta.textContent = `${item.format.toUpperCase()}${segTag}${subTag}`;
+      meta.textContent = `${item.format.toUpperCase()}${segTag}${thumbTag}${subTag}`;
       main.append(t, meta);
 
       const right = document.createElement("div");
@@ -1092,6 +1123,7 @@
       renderQueue();
 
       let finalName = item.filename || "";
+      const itemMulti = Boolean(item.subtitles?.enabled || item.thumbnail);
       if (finalName) {
         try {
           const chkResp = await fetch("/api/check-filename", {
@@ -1101,6 +1133,7 @@
               output_dir: item.output_dir,
               filename: finalName,
               format: item.format,
+              multi_file: itemMulti,
             }),
           });
           if (chkResp.ok) {
@@ -1125,6 +1158,7 @@
           filename: finalName,
           overwrite: false,
           subtitles: item.subtitles,
+          thumbnail: Boolean(item.thumbnail),
         },
         (task) => {
           item.statusText = task.indeterminate ? "處理中" : `${Math.round(task.percent || 0)}%`;
@@ -1216,7 +1250,8 @@
         const sub = document.createElement("div");
         sub.className = "history-sub";
         const subMark = item.subtitles ? " · 字幕" : "";
-        sub.textContent = `${item.format || ""}${subMark} · ${item.time || ""}`;
+        const thumbMark = item.thumbnail ? " · 封面" : "";
+        sub.textContent = `${item.format || ""}${thumbMark}${subMark} · ${item.time || ""}`;
         main.append(name, sub);
 
         const btns = document.createElement("div");
@@ -1492,6 +1527,34 @@
       appUpdateModal.classList.remove("hidden");
     } catch {
     }
+  }
+
+  function applyTheme(theme) {
+    const isDark = theme === "dark";
+    if (isDark) {
+      document.documentElement.setAttribute("data-theme", "dark");
+    } else {
+      document.documentElement.removeAttribute("data-theme");
+    }
+    iconMoon.classList.toggle("hidden", isDark);
+    iconSun.classList.toggle("hidden", !isDark);
+    try {
+      localStorage.setItem("yt_d_theme", isDark ? "dark" : "light");
+    } catch {
+    }
+  }
+
+  themeBtn.addEventListener("click", () => {
+    const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+    applyTheme(cur === "dark" ? "light" : "dark");
+  });
+
+  try {
+    const savedTheme = localStorage.getItem("yt_d_theme");
+    if (savedTheme === "dark") {
+      applyTheme("dark");
+    }
+  } catch {
   }
 
   renderSubtitleOptions();

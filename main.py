@@ -28,7 +28,7 @@ HISTORY_FILE = APP_DIR / "history.json"
 DEFAULT_PORT = 8765
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 GITHUB_REPO = "awei0604/yt_D"
 
 UPDATABLE_TOP_FILES = {"main.py", "start.bat", "README.md"}
@@ -135,6 +135,16 @@ def extract_available_subtitles(info: dict) -> list[dict]:
                     return str(item["name"])
         return code
 
+    def _is_translated_track(entries: list) -> bool:
+        if not isinstance(entries, list) or not entries:
+            return True
+        for item in entries:
+            if isinstance(item, dict):
+                u = str(item.get("url") or "")
+                if u and "tlang=" not in u:
+                    return False
+        return True
+
     manual = info.get("subtitles") or {}
     if isinstance(manual, dict):
         for code, entries in manual.items():
@@ -162,10 +172,13 @@ def extract_available_subtitles(info: dict) -> list[dict]:
         for code in ordered_codes:
             if code == "live_chat" or not SUB_LANG_RE.match(code) or code in seen:
                 continue
+            entries = auto.get(code) or []
+            if _is_translated_track(entries):
+                continue
             seen.add(code)
             results.append({
                 "code": code,
-                "label": _label_for(code, auto.get(code)),
+                "label": _label_for(code, entries),
                 "auto": True,
             })
 
@@ -186,13 +199,38 @@ def escape_ytdlp_template(text: str) -> str:
     return text.replace("%", "%%")
 
 
-def suggest_unique_filename(out_dir: str, base_name: str, ext: str) -> str:
+def suggest_unique_filename(out_dir: str, base_name: str, ext: str, check_folder: bool = False) -> str:
     candidate = base_name
     idx = 1
-    while os.path.exists(os.path.join(out_dir, f"{candidate}.{ext}")):
+    while os.path.exists(os.path.join(out_dir, f"{candidate}.{ext}")) or (
+        check_folder and os.path.exists(os.path.join(out_dir, candidate))
+    ):
         candidate = f"{base_name} ({idx})"
         idx += 1
     return candidate
+
+
+def download_best_thumbnail(video_id: str, dest_path: str) -> bool:
+    if not VIDEO_ID_RE.match(video_id or ""):
+        return False
+    candidate_urls = [
+        f"https://i.ytimg.com/vi/{video_id}/maxresdefault.jpg",
+        f"https://i.ytimg.com/vi/{video_id}/sddefault.jpg",
+        f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+    ]
+    for t_url in candidate_urls:
+        try:
+            req = urllib.request.Request(t_url, headers={"User-Agent": f"YT-Downloader/{APP_VERSION}"})
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                if resp.status == 200:
+                    data = resp.read()
+                    if len(data) > 1000:
+                        with open(dest_path, "wb") as f:
+                            f.write(data)
+                        return True
+        except Exception:
+            continue
+    return False
 
 
 def compare_versions(latest: str, current: str) -> bool:
@@ -544,6 +582,7 @@ class DownloadManager:
         custom_filename: str = "",
         overwrite: bool = False,
         subtitles: dict | None = None,
+        download_thumbnail: bool = False,
     ) -> str:
         task_id = uuid.uuid4().hex[:12]
         with self._lock:
@@ -564,7 +603,20 @@ class DownloadManager:
 
         threading.Thread(
             target=self._worker,
-            args=(task_id, url, mode, start_s, end_s, fmt, quality, out_dir, custom_filename, overwrite, subtitles or {}),
+            args=(
+                task_id,
+                url,
+                mode,
+                start_s,
+                end_s,
+                fmt,
+                quality,
+                out_dir,
+                custom_filename,
+                overwrite,
+                subtitles or {},
+                download_thumbnail,
+            ),
             daemon=True,
         ).start()
         return task_id
@@ -582,8 +634,11 @@ class DownloadManager:
         custom_filename: str,
         overwrite: bool,
         subtitles: dict,
+        download_thumbnail: bool,
     ):
         existing_before: set[str] = set()
+        work_dir = out_dir
+        created_subfolder = False
         try:
             ytdlp_exe = find_ytdlp_exe()
             if not ytdlp_exe:
@@ -594,24 +649,54 @@ class DownloadManager:
                 raise RuntimeError("找不到 ffmpeg 元件，無法合併影像與音訊或轉檔，請先在右上角「環境與更新」一鍵下載。")
 
             os.makedirs(out_dir, exist_ok=True)
+            info_u = parse_youtube_url(url)
+            video_id = info_u.get("video_id", "")
+
+            safe_custom = sanitize_filename(custom_filename)
+            if safe_custom and safe_custom.lower().endswith(f".{fmt}"):
+                safe_custom = safe_custom[: -(len(fmt) + 1)].strip(" .")
+
+            if not safe_custom:
+                try:
+                    t_res = subprocess.run(
+                        [ytdlp_exe, "--get-title", "--no-playlist", "--no-warnings", url],
+                        capture_output=True,
+                        env=utf8_env(),
+                        timeout=15,
+                        creationflags=CREATE_NO_WINDOW,
+                    )
+                    if t_res.returncode == 0:
+                        fetched_title = sanitize_filename(decode_subprocess_bytes(t_res.stdout).splitlines()[0])
+                        if fetched_title:
+                            if mode == "segment" and start_s is not None and end_s is not None:
+                                tag = f"[{format_seconds_tag(start_s)}_{format_seconds_tag(end_s)}]"
+                                safe_custom = sanitize_filename(f"{fetched_title} {tag}")
+                            else:
+                                safe_custom = fetched_title
+                except Exception:
+                    pass
+
+            want_multi = bool(subtitles.get("enabled") or download_thumbnail)
+            if want_multi and safe_custom:
+                work_dir = os.path.join(out_dir, safe_custom)
+                created_subfolder = not os.path.exists(work_dir)
+                os.makedirs(work_dir, exist_ok=True)
+
             try:
-                existing_before = set(os.listdir(out_dir))
+                existing_before = set(os.listdir(work_dir))
             except OSError:
                 existing_before = set()
 
-            safe_custom = sanitize_filename(custom_filename)
             if safe_custom:
-                if safe_custom.lower().endswith(f".{fmt}"):
-                    safe_custom = safe_custom[: -(len(fmt) + 1)].strip(" .")
                 escaped_custom = escape_ytdlp_template(safe_custom)
-                outtmpl = os.path.join(out_dir, f"{escaped_custom}.%(ext)s")
+                outtmpl = os.path.join(work_dir, f"{escaped_custom}.%(ext)s")
                 expected_filename = f"{safe_custom}.{fmt}"
             elif mode == "segment" and start_s is not None and end_s is not None:
                 tag = f"[{format_seconds_tag(start_s)}_{format_seconds_tag(end_s)}]"
-                outtmpl = os.path.join(out_dir, f"%(title)s {tag}.%(ext)s")
+                outtmpl = os.path.join(work_dir, f"%(title)s {tag}.%(ext)s")
                 expected_filename = ""
             else:
-                outtmpl = os.path.join(out_dir, "%(title)s.%(ext)s")
+                outtmpl = os.path.join(work_dir, "%(title)s.%(ext)s")
                 expected_filename = ""
 
             cmd = [
@@ -676,9 +761,16 @@ class DownloadManager:
                         if SUB_LANG_RE.match(c) and c not in valid_langs:
                             valid_langs.append(c)
                 if valid_langs:
+                    has_manual = subtitles.get("has_manual", True)
+                    has_auto = subtitles.get("has_auto", False)
+                    cmd.append("--ignore-errors")
+                    if has_manual:
+                        cmd.append("--write-subs")
+                    if has_auto:
+                        cmd.append("--write-auto-subs")
+                    if not has_manual and not has_auto:
+                        cmd.append("--write-subs")
                     cmd.extend([
-                        "--write-subs",
-                        "--write-auto-subs",
                         "--sub-langs",
                         ",".join(valid_langs),
                         "--convert-subs",
@@ -711,9 +803,10 @@ class DownloadManager:
 
             expected_streams = 2 if (fmt == "mp4" and mode == "full") else 1
             finished_streams = 0
-            final_filepath = os.path.join(out_dir, expected_filename) if expected_filename else ""
+            final_filepath = os.path.join(work_dir, expected_filename) if expected_filename else ""
             final_filename = expected_filename
             error_lines: list[str] = []
+            sub_warning = ""
 
             assert proc.stdout is not None
             for raw_bytes in proc.stdout:
@@ -804,7 +897,11 @@ class DownloadManager:
                     continue
 
                 if line.startswith("ERROR:"):
-                    error_lines.append(line[len("ERROR:"):].strip())
+                    err_txt = line[len("ERROR:"):].strip()
+                    if "subtitles" in err_txt.lower():
+                        sub_warning = "部分字幕因 YouTube 請求限制 (HTTP 429) 未能下載"
+                    else:
+                        error_lines.append(err_txt)
 
             ret = proc.wait()
             with self._lock:
@@ -813,7 +910,13 @@ class DownloadManager:
 
             if was_cancelled:
                 time.sleep(0.25)
-                cleanup_temp_files(out_dir, existing_before)
+                cleanup_temp_files(work_dir, existing_before)
+                if created_subfolder and work_dir != out_dir:
+                    try:
+                        if not os.listdir(work_dir):
+                            os.rmdir(work_dir)
+                    except OSError:
+                        pass
                 self._update(
                     task_id,
                     status="cancelled",
@@ -824,12 +927,36 @@ class DownloadManager:
                 )
                 return
 
-            if ret != 0:
-                msg = error_lines[-1] if error_lines else f"yt-dlp 執行失敗（錯誤碼 {ret}）"
+            main_file_exists = bool(final_filepath and os.path.isfile(final_filepath))
+            if ret != 0 and not main_file_exists:
+                msg = error_lines[-1] if error_lines else (sub_warning or f"yt-dlp 執行失敗（錯誤碼 {ret}）")
                 raise RuntimeError(msg)
 
+            if download_thumbnail and video_id:
+                thumb_base = safe_custom or (os.path.splitext(final_filename)[0] if final_filename else video_id)
+                thumb_dest = os.path.join(work_dir, f"{thumb_base}.jpg")
+                download_best_thumbnail(video_id, thumb_dest)
+
+            final_out_dir = work_dir
+            if work_dir != out_dir:
+                try:
+                    produced = [name for name in os.listdir(work_dir) if name not in existing_before]
+                    if len(produced) == 1 and created_subfolder:
+                        only_file = produced[0]
+                        src_p = os.path.join(work_dir, only_file)
+                        dst_p = os.path.join(out_dir, only_file)
+                        if not os.path.exists(dst_p) or overwrite:
+                            shutil.move(src_p, dst_p)
+                            if not os.listdir(work_dir):
+                                os.rmdir(work_dir)
+                            final_out_dir = out_dir
+                            final_filepath = dst_p
+                            final_filename = only_file
+                except OSError:
+                    pass
+
             if final_filename and (not final_filepath or not os.path.isfile(final_filepath)):
-                candidate_fp = os.path.join(out_dir, final_filename)
+                candidate_fp = os.path.join(final_out_dir, final_filename)
                 if os.path.isfile(candidate_fp):
                     final_filepath = candidate_fp
 
@@ -838,10 +965,11 @@ class DownloadManager:
                 "title": final_filename or url,
                 "filename": final_filename,
                 "filepath": final_filepath,
-                "output_dir": out_dir,
+                "output_dir": final_out_dir,
                 "format": fmt.upper(),
                 "quality": quality if fmt == "mp4" else "192k",
                 "subtitles": bool(subtitles.get("enabled")),
+                "thumbnail": bool(download_thumbnail),
                 "url": url,
                 "time": datetime.now().strftime("%Y/%m/%d %H:%M"),
             })
@@ -854,8 +982,10 @@ class DownloadManager:
                 indeterminate=False,
                 speed="",
                 eta="",
+                output_dir=final_out_dir,
                 filename=final_filename,
                 filepath=final_filepath,
+                warning=sub_warning,
             )
 
         except Exception as e:
@@ -1283,6 +1413,7 @@ class AppHandler(BaseHTTPRequestHandler):
             fmt = body.get("format", "mp4")
             if fmt not in {"mp4", "mp3"}:
                 fmt = "mp4"
+            multi_file = bool(body.get("multi_file", False))
             raw_name = body.get("filename", "")
             safe_name = sanitize_filename(raw_name)
             if safe_name.lower().endswith(f".{fmt}"):
@@ -1292,10 +1423,11 @@ class AppHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"exists": False, "final_filename": "", "suggested_name": ""})
                 return
 
-            final_filename = f"{safe_name}.{fmt}"
-            full_path = os.path.join(out_dir, final_filename)
-            exists = os.path.exists(full_path)
-            suggested = suggest_unique_filename(out_dir, safe_name, fmt) if exists else safe_name
+            final_filename = safe_name if multi_file else f"{safe_name}.{fmt}"
+            file_exists = os.path.exists(os.path.join(out_dir, f"{safe_name}.{fmt}"))
+            folder_exists = multi_file and os.path.exists(os.path.join(out_dir, safe_name))
+            exists = file_exists or folder_exists
+            suggested = suggest_unique_filename(out_dir, safe_name, fmt, check_folder=multi_file) if exists else safe_name
             self._send_json(
                 200,
                 {
@@ -1303,7 +1435,7 @@ class AppHandler(BaseHTTPRequestHandler):
                     "safe_name": safe_name,
                     "final_filename": final_filename,
                     "suggested_name": suggested,
-                    "suggested_filename": f"{suggested}.{fmt}",
+                    "suggested_filename": suggested if multi_file else f"{suggested}.{fmt}",
                 },
             )
             return
@@ -1336,6 +1468,7 @@ class AppHandler(BaseHTTPRequestHandler):
             custom_filename = (body.get("filename") or "").strip()
             overwrite = bool(body.get("overwrite", False))
             subtitles = body.get("subtitles") if isinstance(body.get("subtitles"), dict) else {}
+            download_thumbnail = bool(body.get("thumbnail", False))
 
             start_s = end_s = None
             if mode == "segment":
@@ -1365,6 +1498,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 custom_filename=custom_filename,
                 overwrite=overwrite,
                 subtitles=subtitles,
+                download_thumbnail=download_thumbnail,
             )
             self._send_json(200, {"task_id": task_id})
             return

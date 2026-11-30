@@ -16,6 +16,22 @@
         </div>
       </div>
       <div class="topbar-actions">
+        <button type="button" id="themeBtn" class="ghost-btn icon-only-btn" aria-label="切換深色模式" title="切換深色模式">
+          <svg id="iconMoon" class="theme-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+          <svg id="iconSun" class="theme-svg hidden" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4.5"></circle>
+            <line x1="12" y1="2" x2="12" y2="4.5"></line>
+            <line x1="12" y1="19.5" x2="12" y2="22"></line>
+            <line x1="4.93" y1="4.93" x2="6.7" y2="6.7"></line>
+            <line x1="17.3" y1="17.3" x2="19.07" y2="19.07"></line>
+            <line x1="2" y1="12" x2="4.5" y2="12"></line>
+            <line x1="19.5" y1="12" x2="22" y2="12"></line>
+            <line x1="4.93" y1="19.07" x2="6.7" y2="17.3"></line>
+            <line x1="17.3" y1="6.7" x2="19.07" y2="4.93"></line>
+          </svg>
+        </button>
         <button type="button" id="historyBtn" class="ghost-btn" aria-haspopup="dialog">
           <span>下載紀錄</span>
         </button>
@@ -156,10 +172,16 @@
         </div>
 
         <div class="subtitle-row">
-          <label class="checkbox-label">
-            <input type="checkbox" id="subToggle" />
-            <span>同時下載字幕 (.srt)</span>
-          </label>
+          <div class="addon-checks">
+            <label class="checkbox-label">
+              <input type="checkbox" id="thumbToggle" />
+              <span>下載封面縮圖 (.jpg)</span>
+            </label>
+            <label class="checkbox-label">
+              <input type="checkbox" id="subToggle" />
+              <span>同時下載字幕 (.srt)</span>
+            </label>
+          </div>
           <span class="hint-text" id="subSummary"></span>
         </div>
 
@@ -184,7 +206,6 @@
       <section class="section">
         <div class="section-head">
           <label for="filenameInput" class="section-title">檔案名稱</label>
-          <span class="hint-text">預設填入原影片標題，可自行修改</span>
         </div>
         <div class="filename-row">
           <input
@@ -255,7 +276,7 @@
 
     <footer class="footnote">
       <div>由 yt-dlp 與 ffmpeg 驅動 · Awei Studio</div>
-      <div class="footnote-version mono" id="appVersionLbl">v1.0.0</div>
+      <div class="footnote-version mono" id="appVersionLbl">v1.1.0</div>
     </footer>
   </div>
 
