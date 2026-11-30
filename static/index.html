@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YouTube 影片下載器</title>
+  <link rel="icon" type="image/png" href="/static/favicon.png" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="page-wrap">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-text">
+          <h1>YouTube 影片下載器</h1>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" id="historyBtn" class="ghost-btn" aria-haspopup="dialog">
+          <span>下載紀錄</span>
+        </button>
+        <button type="button" id="envBtn" class="ghost-btn" aria-haspopup="dialog">
+          <span class="status-dot" id="envDot"></span>
+          <span>環境與更新</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="sheet">
+      <section class="section">
+        <div class="section-head">
+          <label for="urlInput" class="section-title">影片或播放清單連結</label>
+        </div>
+
+        <div class="url-field">
+          <input
+            type="text"
+            id="urlInput"
+            placeholder="貼上 YouTube 連結…"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <div class="url-actions">
+            <button type="button" id="pasteBtn" class="inline-btn">貼上</button>
+            <button type="button" id="clearBtn" class="inline-btn hidden">清除</button>
+          </div>
+        </div>
+
+        <div class="feedback-row">
+          <p class="field-feedback" id="urlFeedback" aria-live="polite"></p>
+          <button type="button" id="loadPlaylistBtn" class="link-btn hidden">讀取整個播放清單</button>
+        </div>
+
+        <div class="preview-card hidden" id="previewCard">
+          <div class="preview-thumb-wrap">
+            <img id="previewThumb" src="" alt="影片縮圖" />
+            <span class="duration-badge" id="previewDuration"></span>
+          </div>
+          <div class="preview-meta">
+            <div class="preview-title" id="previewTitle">讀取影片資訊中…</div>
+            <div class="preview-channel" id="previewChannel"></div>
+          </div>
+        </div>
+
+        <div class="playlist-panel hidden" id="playlistPanel">
+          <div class="playlist-head">
+            <div class="playlist-title-wrap">
+              <span class="playlist-title" id="playlistTitle">播放清單</span>
+              <span class="playlist-count" id="playlistCount"></span>
+            </div>
+            <div class="playlist-tools">
+              <button type="button" id="plSelectAllBtn" class="inline-btn">全選</button>
+              <button type="button" id="plDeselectAllBtn" class="inline-btn">取消全選</button>
+              <button type="button" id="plCloseBtn" class="inline-btn">關閉</button>
+            </div>
+          </div>
+          <div class="playlist-list" id="playlistList"></div>
+          <div class="playlist-foot">
+            <span class="playlist-selected-info" id="playlistSelectedInfo">已選取 0 部影片</span>
+            <button type="button" id="plAddQueueBtn" class="primary-btn small">加入下載佇列</button>
+          </div>
+        </div>
+      </section>
+
+      <hr class="divider" />
+
+      <section class="section">
+        <div class="section-head">
+          <span class="section-title">下載範圍</span>
+          <div class="segmented" role="radiogroup" aria-label="下載範圍">
+            <button type="button" class="seg-btn active" data-mode="full" aria-checked="true">整部影片</button>
+            <button type="button" class="seg-btn" data-mode="segment" aria-checked="false">指定片段</button>
+          </div>
+        </div>
+
+        <div class="segment-panel collapsed" id="segmentPanel" aria-hidden="true">
+          <div class="segment-inner">
+            <div class="timeline-wrap hidden" id="timelineWrap">
+              <div class="timeline-labels">
+                <span id="timelineStartLbl">00:00:00</span>
+                <span class="timeline-length" id="timelineSpanLbl">片段長度 00:00:00</span>
+                <span id="timelineEndLbl">00:00:00</span>
+              </div>
+              <div class="dual-slider">
+                <div class="slider-track"></div>
+                <div class="slider-range" id="sliderRange"></div>
+                <input type="range" id="startSlider" min="0" max="100" value="0" aria-label="開始時間滑桿" />
+                <input type="range" id="endSlider" min="0" max="100" value="0" aria-label="結束時間滑桿" />
+              </div>
+            </div>
+
+            <div class="time-grid">
+              <div class="time-field">
+                <label for="startInput">開始時間 (hh:mm:ss)</label>
+                <input type="text" id="startInput" value="00:00:00" placeholder="00:00:00" maxlength="8" inputmode="numeric" />
+              </div>
+              <span class="time-tilde" aria-hidden="true">〜</span>
+              <div class="time-field">
+                <label for="endInput">結束時間 (hh:mm:ss)</label>
+                <input type="text" id="endInput" value="00:00:00" placeholder="00:00:00" maxlength="8" inputmode="numeric" />
+              </div>
+            </div>
+            <p class="time-hint" id="timeFeedback">輸入 6 位數字會自動從小時填入並補上冒號（例如輸入 000430 → 00:04:30）。</p>
+          </div>
+        </div>
+      </section>
+
+      <hr class="divider" />
+
+      <section class="section">
+        <div class="section-head">
+          <span class="section-title">輸出格式</span>
+          <div class="quality-wrap" id="qualityWrap">
+            <label for="qualitySelect" class="sr-only">影片畫質</label>
+            <select id="qualitySelect" class="minimal-select">
+              <option value="best_compat">最高畫質（1080p H.264 高相容）</option>
+              <option value="1080">1080p (H.264)</option>
+              <option value="720">720p (H.264)</option>
+              <option value="480">480p (H.264)</option>
+              <option value="360">360p (H.264)</option>
+              <option value="1440">2K 1440p（VP9 · 舊系統可能需解碼器）</option>
+              <option value="2160">4K 2160p（VP9 · 舊系統可能需解碼器）</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="format-grid" role="radiogroup" aria-label="輸出格式">
+          <button type="button" class="format-card active" data-format="mp4" aria-checked="true">
+            <div class="format-name">MP4</div>
+            <div class="format-desc">H.264 + AAC（相容 Win10/11）</div>
+          </button>
+          <button type="button" class="format-card" data-format="mp3" aria-checked="false">
+            <div class="format-name">MP3</div>
+            <div class="format-desc">純音訊 192 kbps</div>
+          </button>
+        </div>
+
+        <div class="subtitle-row">
+          <label class="checkbox-label">
+            <input type="checkbox" id="subToggle" />
+            <span>同時下載字幕 (.srt)</span>
+          </label>
+          <span class="hint-text" id="subSummary"></span>
+        </div>
+
+        <div class="sub-panel hidden" id="subPanel">
+          <div class="sub-toolbar">
+            <input
+              type="text"
+              id="subFilterInput"
+              class="sub-filter-input"
+              placeholder="搜尋語言（例如 中文、en、ja）…"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button type="button" id="subClearBtn" class="inline-btn">全不選</button>
+          </div>
+          <div class="sub-lang-grid" id="subLangGrid"></div>
+        </div>
+      </section>
+
+      <hr class="divider" />
+
+      <section class="section">
+        <div class="section-head">
+          <label for="filenameInput" class="section-title">檔案名稱</label>
+          <span class="hint-text">預設填入原影片標題，可自行修改</span>
+        </div>
+        <div class="filename-row">
+          <input
+            type="text"
+            id="filenameInput"
+            class="filename-input"
+            placeholder="貼上連結後將自動填入原影片檔名…"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <span class="ext-badge mono" id="extBadge">.mp4</span>
+        </div>
+
+        <div class="section-head sub-head">
+          <label for="outputDirInput" class="section-title">儲存位置</label>
+        </div>
+        <div class="path-row">
+          <input
+            type="text"
+            id="outputDirInput"
+            class="path-input"
+            placeholder="選擇或輸入輸出資料夾路徑"
+            spellcheck="false"
+          />
+          <button type="button" id="browseBtn" class="outline-btn">瀏覽</button>
+        </div>
+      </section>
+
+      <section class="action-section">
+        <div class="action-row">
+          <button type="button" id="downloadBtn" class="primary-btn" disabled>開始下載</button>
+          <button type="button" id="addQueueBtn" class="outline-btn action-secondary" disabled>加入佇列</button>
+          <button type="button" id="cancelBtn" class="danger-outline-btn hidden">取消</button>
+        </div>
+
+        <div class="progress-area hidden" id="progressArea">
+          <div class="progress-meta">
+            <span id="progressPhase">準備中…</span>
+            <span class="mono" id="progressStat">0%</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="progressFill"></div>
+          </div>
+          <div class="progress-sub" id="progressSub"></div>
+        </div>
+
+        <div class="notice hidden" id="noticeBox" role="status">
+          <div class="notice-text" id="noticeText"></div>
+          <button type="button" id="noticeOpenBtn" class="inline-btn hidden">開啟資料夾</button>
+        </div>
+      </section>
+    </main>
+
+    <section class="sheet queue-sheet hidden" id="queueSection">
+      <div class="section-head queue-head">
+        <div class="queue-title-wrap">
+          <span class="section-title">下載佇列</span>
+          <span class="playlist-count" id="queueCountLbl">0 項</span>
+        </div>
+        <div class="queue-actions">
+          <button type="button" id="startQueueBtn" class="primary-btn small">開始佇列</button>
+          <button type="button" id="stopQueueBtn" class="danger-outline-btn small hidden">停止佇列</button>
+          <button type="button" id="clearDoneQueueBtn" class="inline-btn">清除已完成</button>
+        </div>
+      </div>
+      <div class="queue-list" id="queueList"></div>
+    </section>
+
+    <footer class="footnote">
+      <div>由 yt-dlp 與 ffmpeg 驅動 · Awei Studio</div>
+      <div class="footnote-version mono" id="appVersionLbl">v1.0.0</div>
+    </footer>
+  </div>
+
+  <div class="modal-backdrop hidden" id="envModal" role="dialog" aria-modal="true" aria-labelledby="envModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="envModalTitle">環境與套件狀態</h2>
+        <button type="button" id="closeModalBtn" class="icon-close" aria-label="關閉">×</button>
+      </div>
+
+      <div class="env-list">
+        <div class="env-item">
+          <div>
+            <div class="env-name">yt-dlp</div>
+            <div class="env-detail" id="ytdlpStatus">檢查中…</div>
+          </div>
+          <span class="env-badge" id="ytdlpBadge">—</span>
+        </div>
+        <div class="env-item">
+          <div>
+            <div class="env-name">ffmpeg</div>
+            <div class="env-detail" id="ffmpegStatus">檢查中…</div>
+          </div>
+          <span class="env-badge" id="ffmpegBadge">—</span>
+        </div>
+      </div>
+
+      <p class="modal-note">
+        本程式為輕量安裝包，不含第三方二進位檔。點選下方按鈕將直接從官方 GitHub 下載
+        <code>yt-dlp.exe</code>（Unlicense）與 <code>FFmpeg</code>（LGPL 版）至本機 <code>bin/</code> 資料夾。
+      </p>
+
+      <div class="install-progress hidden" id="installProgressArea">
+        <div class="progress-meta">
+          <span id="installPhase">準備下載…</span>
+          <span class="mono" id="installPct">0%</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="installFill"></div>
+        </div>
+      </div>
+
+      <div class="update-box">
+        <p id="updateMsg" class="update-msg">點選下方按鈕檢查最新版 yt-dlp，或補齊缺少的官方元件。</p>
+        <div class="modal-actions">
+          <button type="button" id="setupToolsBtn" class="primary-btn small hidden">一鍵下載缺少元件</button>
+          <button type="button" id="checkUpdateBtn" class="outline-btn">檢查更新</button>
+          <button type="button" id="installUpdateBtn" class="primary-btn small hidden">更新 yt-dlp</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="historyModal" role="dialog" aria-modal="true" aria-labelledby="historyModalTitle">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h2 id="historyModalTitle">下載紀錄</h2>
+        <button type="button" id="closeHistoryBtn" class="icon-close" aria-label="關閉">×</button>
+      </div>
+      <div class="history-list" id="historyList"></div>
+      <div class="modal-actions conflict-actions history-foot">
+        <button type="button" id="clearHistoryBtn" class="outline-btn">清空紀錄</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="conflictModal" role="dialog" aria-modal="true" aria-labelledby="conflictModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="conflictModalTitle">發現相同檔名</h2>
+        <button type="button" id="closeConflictBtn" class="icon-close" aria-label="關閉">×</button>
+      </div>
+      <p class="conflict-desc" id="conflictDesc"></p>
+      <div class="modal-actions conflict-actions">
+        <button type="button" id="conflictRenameBtn" class="primary-btn small">自動重新命名</button>
+        <button type="button" id="conflictOverwriteBtn" class="outline-btn">覆蓋原檔案</button>
+        <button type="button" id="conflictCancelBtn" class="outline-btn">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="appUpdateModal" role="dialog" aria-modal="true" aria-labelledby="appUpdateTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="appUpdateTitle">發現新版本</h2>
+        <button type="button" id="closeAppUpdateBtn" class="icon-close" aria-label="關閉">×</button>
+      </div>
+      <p class="conflict-desc" id="appUpdateDesc">有新版本，請問要更新嗎？</p>
+      <div class="release-notes hidden" id="appUpdateNotes"></div>
+      <p class="update-msg hidden" id="appUpdateStatus"></p>
+      <div class="modal-actions conflict-actions">
+        <button type="button" id="appUpdateYesBtn" class="primary-btn small">更新</button>
+        <button type="button" id="appUpdateNoBtn" class="outline-btn">不要</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
